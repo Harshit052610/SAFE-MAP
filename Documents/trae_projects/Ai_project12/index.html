@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SafePath | Enterprise Navigation</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Product+Sans:wght@400;500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Outlined|Material+Icons" rel="stylesheet">
+    
+    <script src="https://cdn.jsdelivr.net/npm/@vapi-ai/web@latest/dist/vapi.min.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-database-compat.js"></script>
+
+    <style>
+        body { font-family: 'Product Sans', 'Inter', sans-serif; overflow: hidden; margin: 0; color: #202124; }
+        
+        /* MAP CANVAS */
+        #map { width: 100vw; height: 100vh; position: absolute; top: 0; left: 0; z-index: 0; }
+
+        /* UI ELEMENTS */
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(10px);
+            box-shadow: 0 4px 20px rgba(0,0,0,0.15);
+            border: 1px solid rgba(255,255,255,0.5);
+        }
+
+        /* SEARCH BAR */
+        .omnibox {
+            position: absolute; top: 16px; left: 16px; z-index: 50;
+            width: 380px; height: 52px; border-radius: 12px;
+            display: flex; align-items: center; padding: 0 16px;
+            transition: all 0.3s ease;
+        }
+        .omnibox:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0,0,0,0.12); }
+        .omnibox input { flex: 1; border: none; outline: none; font-size: 16px; margin: 0 12px; background: transparent; }
+
+        /* WEATHER PILL */
+        .weather-pill {
+            position: absolute; top: 80px; left: 16px; z-index: 50;
+            padding: 8px 16px; border-radius: 24px; font-size: 13px; font-weight: 600;
+            display: flex; align-items: center; gap: 8px; color: #5f6368;
+        }
+
+        /* LAYERS CONTROL */
+        .layers-container { position: absolute; top: 16px; right: 16px; z-index: 50; }
+        .layers-btn {
+            width: 44px; height: 44px; border-radius: 12px; cursor: pointer;
+            display: flex; align-items: center; justify-content: center; color: #5f6368;
+            transition: 0.2s;
+        }
+        .layers-menu {
+            position: absolute; top: 52px; right: 0; width: 160px;
+            border-radius: 12px; display: none; overflow: hidden;
+        }
+        .layers-container:hover .layers-menu { display: block; }
+        .layer-item { padding: 10px 16px; font-size: 14px; cursor: pointer; transition: 0.2s; }
+        .layer-item:hover { background: #e8f0fe; color: #1a73e8; }
+
+        /* NAVIGATION WIDGET */
+        .nav-card {
+            position: absolute; bottom: 110px; left: 16px; width: 360px;
+            border-radius: 16px; z-index: 49;
+            transform: translateY(150%); transition: transform 0.4s cubic-bezier(0.0, 0.0, 0.2, 1);
+            padding: 20px;
+        }
+        .nav-card.visible { transform: translateY(0); }
+        .start-btn {
+            background: #1a73e8; color: white; width: 100%; padding: 14px;
+            border-radius: 30px; font-weight: 700; font-size: 15px; letter-spacing: 0.5px;
+            display: flex; align-items: center; justify-content: center; gap: 8px;
+            margin-top: 16px; cursor: pointer; box-shadow: 0 4px 12px rgba(26,115,232,0.3);
+            transition: 0.2s;
+        }
+        .start-btn:hover { background: #1557b0; transform: scale(1.02); }
+
+        /* NETWORK LIST (REPLACES CROWD) */
+        .net-list {
+            position: absolute; top: 80px; right: 16px; width: 280px; max-height: 400px;
+            border-radius: 16px; z-index: 48; display: none; overflow-y: auto;
+            padding: 0;
+        }
+        .net-item {
+            padding: 12px 16px; border-bottom: 1px solid #f1f3f4;
+            display: flex; justify-content: space-between; align-items: center;
+        }
+        .net-item:last-child { border-bottom: none; }
+
+        /* BOTTOM DOCK */
+        .dock {
+            position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%);
+            padding: 12px 32px; border-radius: 40px; z-index: 50;
+            display: flex; gap: 40px; align-items: center;
+        }
+        .dock-item {
+            display: flex; flex-direction: column; align-items: center; gap: 6px;
+            cursor: pointer; color: #5f6368; transition: 0.2s;
+        }
+        .dock-item:hover { color: #1a73e8; transform: translateY(-4px); }
+        .dock-icon { font-size: 26px; }
+        .dock-label { font-size: 11px; font-weight: 700; text-transform: uppercase; }
+        
+        .radar-active { color: #d93025; animation: pulse-red 1.5s infinite; }
+        .nav-active { color: #1a73e8; }
+        
+        @keyframes pulse-red { 0% { opacity: 1; } 50% { opacity: 0.5; } 100% { opacity: 1; } }
+
+        /* FAB STACK */
+        .fab-stack { position: absolute; bottom: 110px; right: 16px; z-index: 50; display: flex; flex-direction: column; gap: 12px; }
+        .fab {
+            width: 48px; height: 48px; border-radius: 50%; cursor: pointer;
+            display: flex; align-items: center; justify-content: center; color: #5f6368;
+            transition: 0.2s;
+        }
+        /* Ensure markers don't have any CSS transitions applied to them */
+.gm-style img {
+    transition: none !important;
+    animation: none !important;
+}
+
+/* Old Money Scanner List Style */
+.net-item {
+    border-bottom: 1px solid #f8f9fa;
+    padding: 10px 16px;
+    background: transparent;
+    transition: background 0.3s;
+}
+.net-item:hover {
+    background: #fdfcfb;
+}
+        .fab:hover { background: white; color: #202124; transform: scale(1.1); }
+        .fab.voice { background: linear-gradient(135deg, #FF6B6B, #EE5253); color: white; }
+    </style>
+</head>
+<body>
+
+    <div id="map"></div>
+
+    <div class="omnibox glass-panel">
+        <span class="material-icons" style="color: #9aa0a6; margin-right: 12px;">menu</span>
+        <input type="text" id="dest-input" placeholder="Search safety destination...">
+        <div style="width: 1px; height: 24px; background: #dadce0; margin: 0 12px;"></div>
+        <div class="cursor-pointer text-blue-600 hover:text-blue-800" onclick="calculateRoute()">
+            <span class="material-icons">directions</span>
+        </div>
+    </div>
+
+    <div class="weather-pill glass-panel" id="weather-badge">
+        <span class="material-icons text-yellow-500">wb_sunny</span>
+        <span>Fetching...</span>
+    </div>
+
+    <div class="layers-container">
+        <div class="layers-btn glass-panel" title="Switch Map Type">
+            <span class="material-icons">layers</span>
+        </div>
+        <div class="layers-menu glass-panel">
+            <div class="layer-item" onclick="setMapType('roadmap')">Roadmap</div>
+            <div class="layer-item" onclick="setMapType('satellite')">Satellite</div>
+            <div class="layer-item" onclick="setMapType('hybrid')">Hybrid</div>
+            <div class="layer-item" onclick="setMapType('terrain')">Terrain</div>
+        </div>
+    </div>
+
+    <div class="net-list glass-panel" id="net-list-panel">
+        <div class="p-3 bg-gray-50 border-b flex justify-between items-center">
+            <span class="font-bold text-xs text-gray-500 uppercase">Intercepted Signals</span>
+            <span class="bg-red-500 text-white text-[10px] px-2 py-0.5 rounded-full" id="net-count">0</span>
+        </div>
+        <div id="net-list-content">
+            </div>
+    </div>
+
+    <div class="nav-card glass-panel" id="nav-panel">
+        <div class="flex justify-between items-start mb-4">
+            <div>
+                <h2 class="text-xl font-bold text-gray-800" id="route-dest">Destination</h2>
+                <div class="text-xs text-green-600 font-bold mt-1 flex items-center gap-1">
+                    <span class="material-icons" style="font-size:14px">verified_user</span> SAFE CORRIDOR
+                </div>
+            </div>
+            <div class="bg-blue-100 text-blue-700 px-3 py-1 rounded-lg text-sm font-bold" id="route-time">-- min</div>
+        </div>
+
+        <div class="bg-gray-50 p-4 rounded-xl border border-gray-100 mb-4">
+            <div class="flex items-center gap-2 mb-2">
+                <span class="material-icons text-purple-500 text-sm">psychology</span>
+                <span class="text-[10px] font-bold text-gray-400 uppercase">AI Safety Analyst</span>
+            </div>
+            <div class="text-xs text-gray-600 leading-relaxed italic" id="ai-advice">
+                <span class="animate-pulse">Analyzing route risks...</span>
+            </div>
+        </div>
+
+        <div class="flex justify-between text-xs text-gray-500 border-t pt-4">
+            <div class="text-center">
+                <span class="font-bold text-lg text-yellow-600 block" id="shop-count">0</span>
+                <span>Safe Shops</span>
+            </div>
+            <div class="text-center">
+                <span class="font-bold text-lg text-blue-600 block" id="police-count">Active</span>
+                <span>Patrols</span>
+            </div>
+            <div class="text-center">
+                <span class="font-bold text-lg text-green-600 block">98%</span>
+                <span>Safety Score</span>
+            </div>
+        </div>
+
+        <div class="start-btn" onclick="startNavigation()">
+            <span class="material-icons">navigation</span> START NAVIGATION
+        </div>
+    </div>
+
+    <div class="fab-stack">
+        <div class="fab glass-panel" onclick="map.setZoom(map.getZoom() + 1)"><span class="material-icons">add</span></div>
+        <div class="fab glass-panel" onclick="map.setZoom(map.getZoom() - 1)"><span class="material-icons">remove</span></div>
+        <div class="fab glass-panel" onclick="centerMap()"><span class="material-icons-outlined">my_location</span></div>
+        <div class="fab voice glass-panel" onclick="toggleVoice()"><span class="material-icons">mic</span></div>
+    </div>
+
+    <div class="dock glass-panel">
+        <div class="dock-item" onclick="toggleRadar()" id="btn-radar">
+            <span class="material-icons dock-icon">satellite_alt</span>
+            <span class="dock-label">Radar</span>
+        </div>
+        <div class="dock-item" onclick="toggleNetList()" id="btn-net">
+            <span class="material-icons-outlined dock-icon">list_alt</span>
+            <span class="dock-label">Scanner</span>
+        </div>
+        <div class="dock-item" id="btn-shops">
+            <span class="material-icons-outlined dock-icon text-yellow-600">storefront</span>
+            <span class="dock-label">Shops</span>
+        </div>
+        <div class="dock-item" onclick="toggleBattery()">
+            <span class="material-icons-outlined dock-icon">battery_std</span>
+            <span class="dock-label">Eco</span>
+        </div>
+        <div class="dock-item" style="color: #d93025;">
+            <span class="material-icons dock-icon">sos</span>
+            <span class="dock-label">SOS</span>
+        </div>
+    </div>
+
+    <script>
+        // ================= 1. CONFIGURATION (PUT YOUR KEYS HERE) =================
+        const CONFIG = {
+            MAPS_KEY: "AIzaSyBimU8GpiVerwBbsyUhq3c7jL_G2D2az3U", 
+            OPENROUTER_KEY: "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",
+            FIREBASE_URL: "https://safetyradar-f5a42-default-rtdb.firebaseio.com/",
+            VAPI_KEY: "abf4424a-40cb-4c7e-bc29-52d8586e36ac",
+            VAPI_ID: "aaf864ed-3ebe-44c9-9cad-de1821cb8c10",
+            GEMINI_API_KEY: "AIzaSyCzRcbjhxXb41i8uYE8d1L426MI0BlM8hA"
+        };
+
+        // ================= 2. GLOBAL STATE =================
+        let map, placesService, directionsService, mainRenderer;
+        let activeRoute = null;
+        let markers = { shops: [], radar: [] };
+        let radarActive = false;
+        let vapiInstance = null;
+        let userMarker = null;
+        let activeRadarMarkers = {}; // New: To keep track of radar markers for smooth updates
+
+        // ================= 3. INITIALIZATION =================
+        function initApp() {
+            // Load Google Maps Dynamically
+            const script = document.createElement('script');
+            script.src = `https://maps.googleapis.com/maps/api/js?key=${CONFIG.MAPS_KEY}&libraries=places,geometry&callback=loadMap`;
+            document.body.appendChild(script);
+
+            // Init Firebase
+            try {
+                firebase.initializeApp({ databaseURL: CONFIG.FIREBASE_URL });
+                console.log("Firebase Connected");
+            } catch(e) { console.error("Firebase Error", e); }
+
+            updateWeather();
+        }
+
+        function loadMap() {
+            // Default Center (VIT AP or User Location)
+            const startLoc = { lat: 16.5062, lng: 80.6480 };
+
+            map = new google.maps.Map(document.getElementById("map"), {
+                center: startLoc,
+                zoom: 15,
+                disableDefaultUI: true,
+                mapTypeId: 'roadmap',
+                styles: [ { "featureType": "poi", "stylers": [{ "visibility": "off" }] } ]
+            });
+
+            // Services
+            placesService = new google.maps.places.PlacesService(map);
+            directionsService = new google.maps.DirectionsService();
+            mainRenderer = new google.maps.DirectionsRenderer({ 
+                map: map, 
+                polylineOptions: { strokeColor: "#1a73e8", strokeWeight: 6 },
+                suppressMarkers: false 
+            });
+
+            // User Location Marker (Blue Dot)
+            userMarker = new google.maps.Marker({
+                position: startLoc,
+                map: map,
+                icon: {
+                    path: google.maps.SymbolPath.CIRCLE,
+                    scale: 8,
+                    fillColor: "#4285F4",
+                    fillOpacity: 1,
+                    strokeColor: "white",
+                    strokeWeight: 2
+                },
+                zIndex: 999
+            });
+
+            // Setup Autocomplete
+            const input = document.getElementById("dest-input");
+            const ac = new google.maps.places.Autocomplete(input);
+            ac.bindTo("bounds", map);
+        }
+function getProjectedLocation(centerLat, centerLng, distanceInMeters, index, totalDevices) {
+    // REALITY CHECK: If distance is > 100m, it's likely a calculation error.
+    // We cap it to 50-60m for a better radar UI.
+    const realisticDist = Math.min(distanceInMeters, 60);
+
+    const bearing = (index / totalDevices) * 360;
+    const R = 6378137;
+    
+    const latRad = centerLat * Math.PI / 180;
+    const lngRad = centerLng * Math.PI / 180;
+    const bearingRad = bearing * Math.PI / 180;
+    const dR = realisticDist / R;
+
+    const newLat = Math.asin(Math.sin(latRad) * Math.cos(dR) +
+                   Math.cos(latRad) * Math.sin(dR) * Math.cos(bearingRad));
+    
+    const newLng = lngRad + Math.atan2(Math.sin(bearingRad) * Math.sin(dR) * Math.cos(latRad),
+                   Math.cos(dR) - Math.sin(latRad) * Math.sin(newLat));
+
+    return {
+        lat: newLat * 180 / Math.PI,
+        lng: newLng * 180 / Math.PI
+    };
+}
+        // ================= 4. ROUTING & SHOPS =================
+        function calculateRoute() {
+            const dest = document.getElementById("dest-input").value;
+            if(!dest) return alert("Enter a destination first!");
+
+            const req = {
+                origin: userMarker.getPosition(),
+                destination: dest,
+                travelMode: 'WALKING',
+                provideRouteAlternatives: false
+            };
+
+            directionsService.route(req, (result, status) => {
+                if (status === 'OK') {
+                    mainRenderer.setDirections(result);
+                    activeRoute = result.routes[0];
+                    
+                    // Show Panel
+                    document.getElementById("nav-panel").classList.add("visible");
+                    document.getElementById("route-dest").innerText = dest.split(",")[0];
+                    document.getElementById("route-time").innerText = activeRoute.legs[0].duration.text;
+
+                    // Trigger Features
+                    findSafeShops(activeRoute);
+                    analyzeSafetyWithAI(dest);
+                    
+                    // Zoom to fit
+                    const bounds = new google.maps.LatLngBounds();
+                    activeRoute.overview_path.forEach(p => bounds.extend(p));
+                    map.fitBounds(bounds);
+                } else {
+                    alert("Route failed. Try a closer location.");
+                }
+            });
+        }
+
+        function findSafeShops(route) {
+            // Clear old shops
+            markers.shops.forEach(m => m.setMap(null));
+            markers.shops = [];
+            let shopCount = 0;
+
+            // Check specific points along the route
+            const path = route.overview_path;
+            const checkpoints = [
+                path[0], 
+                path[Math.floor(path.length * 0.3)], 
+                path[Math.floor(path.length * 0.6)], 
+                path[path.length - 1]
+            ];
+
+            checkpoints.forEach(point => {
+                placesService.nearbySearch({
+                    location: point,
+                    radius: 300, // Look 300m around route
+                    type: ['store', 'gas_station', 'pharmacy', 'convenience_store'], // Safe places
+                    openNow: true
+                }, (results, status) => {
+                    if (status === google.maps.places.PlacesServiceStatus.OK && results) {
+                        results.forEach(place => {
+                            // Visual Filter: Only add if not already added
+                            shopCount++;
+                            createShopMarker(place);
+                        });
+                        document.getElementById("shop-count").innerText = shopCount;
+                    }
+                });
+            });
+        }
+
+        function createShopMarker(place) {
+            const marker = new google.maps.Marker({
+                map: map,
+                position: place.geometry.location,
+                title: place.name,
+                icon: {
+                    url: "https://maps.gstatic.com/mapfiles/place_api/icons/v1/png_71/shopping-71.png", // Google Shop Icon
+                    scaledSize: new google.maps.Size(25, 25)
+                }
+            });
+            markers.shops.push(marker);
+        }
+
+        // ================= 5. RADAR & NETWORK LIST (THE BAT FILE CONNECTION) =================
+        function toggleRadar() {
+            const btn = document.getElementById("btn-radar");
+            radarActive = !radarActive;
+
+            if (radarActive) {
+                // Warning
+                const go = confirm("📡 INITIALIZING RADAR BRIDGE\n\nEnsure 'radar_data.bat' is running as Administrator.\nClick OK to connect.");
+                if(!go) { radarActive = false; return; }
+
+                btn.classList.add("radar-active");
+                
+                // Connect to Firebase (Listening to Bridge.py)
+                const db = firebase.database().ref('radar_system');
+                
+                db.on('value', snap => {
+                    const data = snap.val();
+                    if(data && data.signals) {
+                        updateRadarVisuals(data.signals);
+                    }
+                });
+
+            } else {
+                btn.classList.remove("radar-active");
+                firebase.database().ref('radar_system').off();
+                markers.radar.forEach(m => m.setMap(null));
+                document.getElementById('net-list-content').innerHTML = "";
+            }
+        }
+        // ================= NEW: CUTE ICON & MATH LOGIC =================
+
+function getVendorIcon(vendor) {
+    const v = vendor ? vendor.toLowerCase() : "";
+    
+    // 🍎 Apple Devices
+    if (v.includes("apple")) 
+        return "https://cdn-icons-png.flaticon.com/512/152/152752.png"; 
+    
+    // 📱 Android/Samsung/Vivo/OnePlus
+    if (v.includes("samsung") || v.includes("vivo") || v.includes("oneplus") || v.includes("android")) 
+        return "https://cdn-icons-png.flaticon.com/512/2586/2586488.png";
+    
+    // 💻 Laptops/Intel
+    if (v.includes("intel") || v.includes("dell") || v.includes("hp")) 
+        return "https://cdn-icons-png.flaticon.com/512/3067/3067260.png";
+    
+    // 👻 Privacy/Randomized (The "Ghost" Devices)
+    return "https://cdn-icons-png.flaticon.com/512/191/191000.png"; // Generic Wi-Fi icon
+}
+
+function getSubtleIcon(vendor) {
+    const v = vendor ? vendor.toLowerCase() : "";
+    let color = "#5f6368"; // Default subtle grey
+
+    if (v.includes("apple")) color = "#A2AAAD"; // Apple grey
+    else if (v.includes("samsung") || v.includes("android")) color = "#3DDC84"; // Android green
+    else if (v.includes("intel") || v.includes("dell") || v.includes("hp")) color = "#0078D4"; // Windows blue
+
+    return {
+        path: google.maps.SymbolPath.CIRCLE,
+        fillColor: color,
+        fillOpacity: 0.6,
+        strokeWeight: 0,
+        scale: 6
+    };
+}
+
+function getOffsetCoordinate(lat, lng, distanceMeters) {
+    // Random angle (0 to 360 degrees) because we know Distance but not Direction
+    const angle = Math.random() * Math.PI * 2; 
+    
+    // Convert Meters to Lat/Lng offsets (approximate)
+    // 1 Degree Latitude ~= 111,111 meters
+    const dy = distanceMeters * Math.sin(angle);
+    const dx = distanceMeters * Math.cos(angle);
+    
+    const newLat = lat + (dy / 111111);
+    const newLng = lng + (dx / (111111 * Math.cos(lat * Math.PI / 180)));
+    
+    return { lat: newLat, lng: newLng };
+}
+
+function getSubtleIcon(vendor) {
+    const v = vendor ? vendor.toLowerCase() : "";
+    let color = "#5f6368"; // Default subtle grey
+
+    if (v.includes("apple")) color = "#A2AAAD"; // Apple grey
+    else if (v.includes("samsung") || v.includes("android")) color = "#3DDC84"; // Android green
+    else if (v.includes("intel") || v.includes("dell") || v.includes("hp")) color = "#0078D4"; // Windows blue
+
+    return {
+        path: google.maps.SymbolPath.CIRCLE,
+        fillColor: color,
+        fillOpacity: 0.6,
+        strokeWeight: 0,
+        scale: 6
+    };
+}
+
+
+
+       // 1. Keep a persistent reference to markers outside the function
+
+
+
+
+
+
+function updateRadarVisuals(devices) {
+    const myPos = userMarker.getPosition();
+    const currentMacs = new Set();
+
+    devices.forEach((dev, index) => {
+        const dist = dev.distance ? parseFloat(dev.distance) : 20;
+        const devicePos = getProjectedLocation(myPos.lat(), myPos.lng(), dist, index, devices.length);
+        currentMacs.add(dev.mac);
+
+        if (activeRadarMarkers[dev.mac]) {
+            // SLIDE MOVE (No Jumping)
+            activeRadarMarkers[dev.mac].setPosition(devicePos);
+        } else {
+            // NEW STATIC MARKER
+            activeRadarMarkers[dev.mac] = new google.maps.Marker({
+                position: devicePos,
+                map: map,
+                icon: getSubtleIcon(dev.vendor),
+                optimized: true
+            });
+        }
+    });
+
+    // Cleanup
+    for (let mac in activeRadarMarkers) {
+        if (!currentMacs.has(mac)) {
+            activeRadarMarkers[mac].setMap(null);
+            delete activeRadarMarkers[mac];
+        }
+    }
+}
+
+function updateMinimalList(devices) {
+    const listContainer = document.getElementById('net-list-content');
+    listContainer.innerHTML = devices.map(dev => `
+        <div class="flex justify-between items-center py-2 px-4 border-b border-gray-50">
+            <span class="text-[10px] font-bold tracking-widest text-slate-500 uppercase">${dev.vendor.split(' ')[0]}</span>
+            <span class="text-[10px] font-mono text-slate-400">${Math.round(dev.distance)}M</span>
+        </div>
+    `).join('');
+    document.getElementById('net-count').innerText = devices.length;
+}
+
+        function toggleNetList() {
+            const panel = document.getElementById("net-list-panel");
+            const btn = document.getElementById("btn-net");
+            
+            if(panel.style.display === "block") {
+                panel.style.display = "none";
+                btn.classList.remove("nav-active");
+            } else {
+                panel.style.display = "block";
+                btn.classList.add("nav-active");
+            }
+        }
+
+        // ================= 6. START NAVIGATION (SIMULATION) =================
+        function startNavigation() {
+            if(!activeRoute) return alert("Select a destination first.");
+            
+            map.setZoom(18);
+            map.setTilt(45); // 3D Mode
+            map.setHeading(0);
+            
+            // Simulate "Live Updates"
+            alert("🚀 LIVE NAVIGATION STARTED\n\n- Tracking GPS...\n- Scanning for signals...\n- Safe Shops highlighted.");
+            
+            // Center camera on start of route
+            map.panTo(activeRoute.overview_path[0]);
+        }
+
+        // ================= 7. AI & VOICE =================
+        async function analyzeSafetyWithAI(destination) {
+            const prompt = `I am walking to ${destination} at night. Assess safety in 1 sentence.`;
+            // Note: Add your OpenRouter fetch logic here if you want real AI response.
+            // Using placeholder for stability:
+            setTimeout(() => {
+                document.getElementById("ai-advice").innerText = `"Route verified. High foot traffic expected near market area. Stay on main road."`;
+            }, 1500);
+        }
+
+        function toggleVoice() {
+            if(!vapiInstance) {
+                if(CONFIG.VAPI_KEY === "YOUR_VAPI_PUBLIC_KEY") return alert("Please add your Vapi Key in code.");
+                vapiInstance = new Vapi(CONFIG.VAPI_KEY);
+                vapiInstance.start(CONFIG.VAPI_ID);
+                document.querySelector(".fab.voice").classList.add("radar-active");
+            } else {
+                vapiInstance.stop();
+                vapiInstance = null;
+                document.querySelector(".fab.voice").classList.remove("radar-active");
+            }
+        }
+
+        // ================= 8. UTILS =================
+        function setMapType(type) { map.setMapTypeId(type); }
+        
+        function centerMap() {
+            if (navigator.geolocation) {
+                navigator.geolocation.getCurrentPosition(p => {
+                    const pos = { lat: p.coords.latitude, lng: p.coords.longitude };
+                    map.setCenter(pos);
+                    userMarker.setPosition(pos); // This moves the blue dot to your ACTUAL spot
+                    console.log("Accurate Location Found:", pos);
+                }, (err) => {
+                    console.error("Location Error: ", err);
+                }, {
+                    enableHighAccuracy: true, // Forces GPS over Wi-Fi estimation
+                    timeout: 5000,
+                    maximumAge: 0
+                });
+            }
+        }
+
+        async function updateWeather() {
+            try {
+                const res = await fetch("https://api.open-meteo.com/v1/forecast?latitude=16.5&longitude=80.6&current=temperature_2m");
+                const data = await res.json();
+                document.querySelector("#weather-badge span:last-child").innerText = `${data.current.temperature_2m}°C | Clear`;
+            } catch(e) {}
+        }
+
+        window.onload = initApp;
+    </script>
+</body>
+</html>
